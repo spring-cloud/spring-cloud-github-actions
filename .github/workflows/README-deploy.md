@@ -28,6 +28,22 @@ The workflow configures Maven settings for Artifactory (OSS and optional commerc
 | `build_docs` | Include the `docs` profile in the deploying build. Set to `false` for branches whose version cannot produce a parseable Antora component version — see below. | No | boolean (default: `true`) |
 | `timeout_minutes` | Timeout for each build job. Raise it for projects whose reactor does not finish in the default hour on a single runner. GitHub caps a job at 360. | No | number (default: `60`) |
 | `pin_docker_api_version` | Pin the docker-java API version to 1.44 so Testcontainers < 1.21.4 works on Docker 29 runners — see below. | No | boolean (default: `false`) |
+| `maven_central_mirror_url` | Maven Central mirror for commercial builds. Defaults to the `COMMERCIAL_MAVEN_CENTRAL_MIRROR_URL` organization variable. Commercial repositories only — see below. | No | string (default: the variable) |
+
+### Maven Central mirror (commercial repositories)
+
+For commercial repositories (`is-commercial-repo`), two steps from [`spring-io/maven-central-mirror-action`](https://github.com/spring-io/maven-central-mirror-action), pinned to the `v0.0.1` commit, run before anything resolves dependencies:
+
+1. **Blackhole Maven Central** — always runs. It points `repo.maven.apache.org` and `repo1.maven.org` at unroutable addresses, so a build that bypasses the mirror fails with `Connection refused` instead of silently using Central.
+2. **Configure Maven Central mirror** — runs when a mirror URL is set. It routes Maven (`MAVEN_ARGS`/`MAVEN_CONFIG` `--global-settings`), the Maven wrapper distribution (`MVNW_REPOURL`) and Gradle through the mirror.
+
+The URL is the `maven_central_mirror_url` input, falling back to the `COMMERCIAL_MAVEN_CENTRAL_MIRROR_URL` organization variable. Variables reach a reusable workflow from the *caller's* context, so nothing needs forwarding — but the variable's repository access must include the repository. Credentials are `MAVEN_CENTRAL_MIRROR_USERNAME`/`MAVEN_CENTRAL_MIRROR_PASSWORD`, defaulting to `COMMERCIAL_ARTIFACTORY_USERNAME`/`COMMERCIAL_ARTIFACTORY_PASSWORD`.
+
+**Because the blackhole does not depend on the mirror, a commercial build with no URL configured cannot reach Maven Central at all.** A missing variable shows up as `Connection refused`, not as a quiet fallback.
+
+**Old Maven wrappers.** A branch whose wrapper is the old takari one (`.mvn/wrapper/maven-wrapper.properties` has an `io/takari/maven-wrapper` `wrapperUrl`) ignores `MVNW_REPOURL` and downloads Maven straight from the `distributionUrl`, which the blackhole refuses. Update such branches' wrapper (see [update-maven-wrapper](README-update-maven-wrapper.md)) before building them here.
+
+The mirror is served from commercial Artifactory, so these builds also need a commercial runner — see below.
 
 ### `runs_on` and commercial Artifactory
 
@@ -67,6 +83,8 @@ Docker 29 (on `ubuntu-latest` since the Ubuntu 26.04 image) rejects Docker API v
 | `ARTIFACTORY_PASSWORD` | Password for OSS Artifactory | Yes |
 | `COMMERCIAL_ARTIFACTORY_USERNAME` | Username for commercial Artifactory | No (required for *-commercial repos) |
 | `COMMERCIAL_ARTIFACTORY_PASSWORD` | Password for commercial Artifactory | No (required for *-commercial repos) |
+| `MAVEN_CENTRAL_MIRROR_USERNAME` | Maven Central mirror username. Defaults to `COMMERCIAL_ARTIFACTORY_USERNAME` | No |
+| `MAVEN_CENTRAL_MIRROR_PASSWORD` | Maven Central mirror password. Defaults to `COMMERCIAL_ARTIFACTORY_PASSWORD` | No |
 | `DOCKERHUB_USERNAME` | Docker Hub username | Yes |
 | `DOCKERHUB_TOKEN` | Docker Hub token | Yes |
 
@@ -74,7 +92,7 @@ Docker 29 (on `ubuntu-latest` since the Ubuntu 26.04 image) rejects Docker API v
 
 1. **Setup job**: Runs the [determine-matrix](../actions/determine-matrix/README.md) action to produce a matrix of `branch`, `java-version`, and `has-jdk8` from [`config/projects.json`](../../config/projects.json).
 2. **Build job** (matrix): For each matrix entry:
-   - Checkout the branch, set up the JDK, configure Maven and Docker Hub
+   - Checkout the branch, set up the JDK, blackhole Maven Central and configure the mirror (commercial only), configure Maven and Docker Hub
    - Decide whether this combination should deploy (and use the docs profile) based on `has-jdk8` and `java-version`
    - Run either:
      - **Build**: `./mvnw clean install -Pspring -B -U` when not deploying
