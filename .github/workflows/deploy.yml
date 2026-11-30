@@ -51,6 +51,15 @@ on:
         required: false
         type: boolean
         default: false
+      maven_central_mirror_url:
+        description: >
+          Maven Central mirror used by commercial builds (Maven, the mvnw distribution and Gradle).
+          Defaults to the COMMERCIAL_MAVEN_CENTRAL_MIRROR_URL organization variable; the mirror is
+          skipped when neither is set. Credentials come from the optional
+          MAVEN_CENTRAL_MIRROR_USERNAME/PASSWORD secrets, defaulting to the COMMERCIAL_ARTIFACTORY_* ones.
+        required: false
+        type: string
+        default: ''
     secrets:
       ARTIFACTORY_USERNAME:
         required: true
@@ -64,6 +73,12 @@ on:
         required: true
       DOCKERHUB_TOKEN:
         required: true
+      MAVEN_CENTRAL_MIRROR_USERNAME:
+        description: 'Optional. Defaults to COMMERCIAL_ARTIFACTORY_USERNAME'
+        required: false
+      MAVEN_CENTRAL_MIRROR_PASSWORD:
+        description: 'Optional. Defaults to COMMERCIAL_ARTIFACTORY_PASSWORD'
+        required: false
 
 permissions:
   actions: write
@@ -112,6 +127,25 @@ jobs:
           java-version: ${{ matrix.java-version }}
           distribution: ${{ inputs.java_distribution }}
           cache: 'maven'
+
+      # Commercial builds only. The blackhole always runs for them; the mirror is skipped when neither
+      # the maven_central_mirror_url input nor the COMMERCIAL_MAVEN_CENTRAL_MIRROR_URL variable is set.
+      # Note that a commercial build without a mirror therefore has no way to reach Maven Central.
+      #
+      # Blackhole: makes Maven Central unreachable, so a build that bypasses the mirror fails
+      # instead of silently downloading from Central. Runs before the mirror, as upstream does.
+      - name: Blackhole Maven Central
+        if: steps.is-commercial.outputs.commercial == 'true'
+        uses: spring-io/maven-central-mirror-action/.github/actions/blackhole-maven-central@49515bbafbcf7a8737aac47f7c9afa53106379a6 # v0.0.1
+
+      # Mirror: routes Maven Central downloads (Maven, mvnw distribution, Gradle) through the mirror.
+      - name: Configure Maven Central mirror
+        if: steps.is-commercial.outputs.commercial == 'true' && (inputs.maven_central_mirror_url || vars.COMMERCIAL_MAVEN_CENTRAL_MIRROR_URL) != ''
+        uses: spring-io/maven-central-mirror-action/.github/actions/maven-central-mirror@49515bbafbcf7a8737aac47f7c9afa53106379a6 # v0.0.1
+        with:
+          url: ${{ inputs.maven_central_mirror_url || vars.COMMERCIAL_MAVEN_CENTRAL_MIRROR_URL }}
+          username: ${{ secrets.MAVEN_CENTRAL_MIRROR_USERNAME || secrets.COMMERCIAL_ARTIFACTORY_USERNAME }}
+          password: ${{ secrets.MAVEN_CENTRAL_MIRROR_PASSWORD || secrets.COMMERCIAL_ARTIFACTORY_PASSWORD }}
 
       # setup-java's `cache: maven` only covers ~/.m2/repository. The wrapper unpacks the
       # Maven distribution into ~/.m2/wrapper, so without this every job re-downloads it

@@ -48,6 +48,7 @@ If a project's root `pom.xml` omits a top-level `<version>`, the parent's versio
 | `context_root` | Context root for the Cloudflare cache bust (OSS only) | No | string (default: repository name minus any `-commercial` suffix) |
 | `site_path` | Path to the generated site | No | string (default: `target/antora/site`) |
 | `commercial_docs_host` | GCS bucket for commercial docs | No | string (default: the `COMMERCIAL_DOCS_HOST` variable) |
+| `maven_central_mirror_url` | Maven Central mirror for commercial builds. Defaults to the `COMMERCIAL_MAVEN_CENTRAL_MIRROR_URL` organization variable. | No | string (default: the variable) |
 
 ## Secrets
 
@@ -59,6 +60,7 @@ All secrets are declared optional so callers can use `secrets: inherit`. Each re
 | `GH_ACTIONS_REPO_TOKEN` | Token Antora uses to clone private content sources | Commercial |
 | `ARTIFACTORY_USERNAME` / `ARTIFACTORY_PASSWORD` | Credentials for `repo.spring.io` | Both |
 | `COMMERCIAL_ARTIFACTORY_USERNAME` / `COMMERCIAL_ARTIFACTORY_PASSWORD` | Credentials for the commercial Artifactory repositories | Commercial |
+| `MAVEN_CENTRAL_MIRROR_USERNAME` / `MAVEN_CENTRAL_MIRROR_PASSWORD` | Maven Central mirror credentials. Default to the `COMMERCIAL_ARTIFACTORY_*` pair | Commercial |
 | `DOCS_USERNAME` / `DOCS_HOST` / `DOCS_SSH_KEY` / `DOCS_SSH_HOST_KEY` | rsync target for the public docs host | OSS |
 | `CLOUDFLARE_ZONE_ID` / `CLOUDFLARE_CACHE_TOKEN` | Cloudflare cache invalidation | OSS |
 | `COMMERCIAL_DOCS_GCP_BUCKET_JSON` | GCP service account JSON for the docs bucket | Commercial |
@@ -66,9 +68,19 @@ All secrets are declared optional so callers can use `secrets: inherit`. Each re
 ## How It Works
 
 1. **Setup job**: runs [is-commercial-repo](../actions/is-commercial-repo/action.yml) and outputs `commercial` and `base-repo-name`. `base-repo-name` feeds both the OSS `context-root` and the commercial GCS destination path, so neither has to be configured per repository.
-2. **Deploy docs job**: checkout (`fetch-depth: 5`) → set up the JDK → optional partial-build setup → Antora git credentials → Maven settings → run Antora → copy the collector cache → publish.
+2. **Deploy docs job**: checkout (`fetch-depth: 5`) → set up the JDK → commercial only: blackhole Maven Central, seed the takari wrapper, configure the mirror (see [Maven Central mirror](#maven-central-mirror-commercial-only)) → optional partial-build setup → Antora git credentials → Maven settings → run Antora → copy the collector cache → publish.
 
 The commercial site is uploaded to `<COMMERCIAL_DOCS_HOST>/<base-repo-name>/reference`.
+
+## Maven Central mirror (commercial only)
+
+Commercial runs use [`spring-io/maven-central-mirror-action`](https://github.com/spring-io/maven-central-mirror-action), pinned to the `v0.0.1` commit:
+
+1. **Blackhole Maven Central** — always runs for commercial repositories, independent of the mirror URL. Anything that reaches `repo.maven.apache.org` or `repo1.maven.org` fails with `Connection refused`.
+2. **Seed Takari wrapper** — Antora's collector extension builds old tags, some of which carry the old takari Maven wrapper. That wrapper ignores `MVNW_REPOURL` and downloads Maven from the `distributionUrl` in its properties, which the blackhole refuses (a `v3.1.7` tag of `spring-cloud-kubernetes-commercial` failed this way). The step pre-installs the listed distributions into `~/.m2/wrapper` from the mirror so those wrappers find them locally. `distribution-urls` is currently Maven 3.9.0; add the versions any other collected tag uses.
+3. **Configure Maven Central mirror** — runs when a mirror URL is set. The environment it exports is inherited by the Maven build the collector runs in each checkout.
+
+The URL is the `maven_central_mirror_url` input, falling back to the `COMMERCIAL_MAVEN_CENTRAL_MIRROR_URL` organization variable (resolved in the caller's context, so the variable's repository access must include the repository). Credentials default to `COMMERCIAL_ARTIFACTORY_*`. **With no URL configured, a commercial build cannot reach Maven Central at all.**
 
 ## Usage
 

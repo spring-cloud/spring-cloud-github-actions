@@ -56,6 +56,15 @@ on:
         description: 'GCS bucket to publish commercial docs to. Defaults to the COMMERCIAL_DOCS_HOST repository/organization variable.'
         required: false
         type: string
+      maven_central_mirror_url:
+        description: >
+          Maven Central mirror used by commercial builds (Maven, the mvnw distribution and Gradle).
+          Defaults to the COMMERCIAL_MAVEN_CENTRAL_MIRROR_URL organization variable; the mirror is
+          skipped when neither is set. Credentials come from the optional
+          MAVEN_CENTRAL_MIRROR_USERNAME/PASSWORD secrets, defaulting to the COMMERCIAL_ARTIFACTORY_* ones.
+        required: false
+        type: string
+        default: ''
 
     secrets:
       # Declared as optional so callers may either pass secrets explicitly or
@@ -74,6 +83,12 @@ on:
       COMMERCIAL_ARTIFACTORY_USERNAME:
         required: false
       COMMERCIAL_ARTIFACTORY_PASSWORD:
+        required: false
+      MAVEN_CENTRAL_MIRROR_USERNAME:
+        description: 'Optional. Defaults to COMMERCIAL_ARTIFACTORY_USERNAME'
+        required: false
+      MAVEN_CENTRAL_MIRROR_PASSWORD:
+        description: 'Optional. Defaults to COMMERCIAL_ARTIFACTORY_PASSWORD'
         required: false
       DOCS_USERNAME:
         required: false
@@ -130,6 +145,37 @@ jobs:
         with:
           java-version: ${{ inputs.java_version }}
           distribution: ${{ inputs.java_distribution }}
+
+      # Commercial builds only. The blackhole always runs for them; the mirror is skipped when neither
+      # the maven_central_mirror_url input nor the COMMERCIAL_MAVEN_CENTRAL_MIRROR_URL variable is set.
+      # Note that a commercial build without a mirror therefore has no way to reach Maven Central.
+      #
+      # Blackhole: makes Maven Central unreachable, so a build that bypasses the mirror fails
+      # instead of silently downloading from Central. Runs before the mirror, as upstream does.
+      - name: Blackhole Maven Central
+        if: needs.setup.outputs.commercial == 'true'
+        uses: spring-io/maven-central-mirror-action/.github/actions/blackhole-maven-central@49515bbafbcf7a8737aac47f7c9afa53106379a6 # v0.0.1
+
+      - name: Seed Takari wrapper
+        if: needs.setup.outputs.commercial == 'true' && (inputs.maven_central_mirror_url || vars.COMMERCIAL_MAVEN_CENTRAL_MIRROR_URL) != ''
+        uses: spring-io/maven-central-mirror-action/.github/actions/seed-takari-wrapper@49515bbafbcf7a8737aac47f7c9afa53106379a6 # v0.0.1
+        with:
+          url: ${{ inputs.maven_central_mirror_url || vars.COMMERCIAL_MAVEN_CENTRAL_MIRROR_URL }}
+          username: ${{ secrets.MAVEN_CENTRAL_MIRROR_USERNAME || secrets.COMMERCIAL_ARTIFACTORY_USERNAME }}
+          password: ${{ secrets.MAVEN_CENTRAL_MIRROR_PASSWORD || secrets.COMMERCIAL_ARTIFACTORY_PASSWORD }}
+          distribution-urls: |
+            https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.0/apache-maven-3.9.0-bin.zip
+
+      # Mirror: routes Maven Central downloads (Maven, mvnw distribution, Gradle) through the mirror.
+      # The env vars it exports are inherited by the Maven build Antora's collector extension runs
+      # inside each collected checkout.
+      - name: Configure Maven Central mirror
+        if: needs.setup.outputs.commercial == 'true' && (inputs.maven_central_mirror_url || vars.COMMERCIAL_MAVEN_CENTRAL_MIRROR_URL) != ''
+        uses: spring-io/maven-central-mirror-action/.github/actions/maven-central-mirror@49515bbafbcf7a8737aac47f7c9afa53106379a6 # v0.0.1
+        with:
+          url: ${{ inputs.maven_central_mirror_url || vars.COMMERCIAL_MAVEN_CENTRAL_MIRROR_URL }}
+          username: ${{ secrets.MAVEN_CENTRAL_MIRROR_USERNAME || secrets.COMMERCIAL_ARTIFACTORY_USERNAME }}
+          password: ${{ secrets.MAVEN_CENTRAL_MIRROR_PASSWORD || secrets.COMMERCIAL_ARTIFACTORY_PASSWORD }}
 
       # The default build_command runs ./mvnw, which downloads the Maven distribution into
       # ~/.m2/wrapper; cache it so concurrent jobs don't hit Maven Central's rate limit (429).
