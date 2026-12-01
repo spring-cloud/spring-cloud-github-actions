@@ -186,7 +186,7 @@
     },
     "commercial": {
       "branches": {
-        "scheduled": ["release/4.3.7", "release/3.2.19", "5.1.x-internal", "5.0.x-internal", "4.3.x", "3.2.x"],
+        "scheduled": ["release/5.1.1.1", "release/4.3.7", "release/3.2.19", "5.1.x-internal", "5.0.x-internal", "4.3.x", "3.2.x"],
         "default": ["4.3.x"]
       },
       "jdkVersions": {
@@ -195,7 +195,8 @@
         "5.0.x-internal": ["17", "21", "25"],
         "5.1.x-internal": ["17", "21", "25"],
         "release/3.2.19": ["8", "11", "17"],
-        "release/4.3.7": ["17", "21"]
+        "release/4.3.7": ["17", "21"],
+        "release/5.1.1.1": ["17", "21", "25"]
       }
     }
   },
