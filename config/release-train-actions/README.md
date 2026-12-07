@@ -43,6 +43,18 @@ config/release-train-actions/
       action.yml    ← used for all branches (adds MAVEN_OPTS to skip image builds)
 ```
 
+## Maven Central blackhole and mirror
+
+`workflow-generator.yml` and `workflow-generator-jdk8.yml` set
+`workflow.generator.project.maven-central.blackhole` and `.mirror` to `true`. From generator
+v0.0.11 this makes the generated `release-train-build` and `release-train-test` workflows run the
+[maven-central-mirror-action](https://github.com/spring-io/maven-central-mirror-action) blackhole
+and mirror steps before the build, so a release fails obviously if anything reaches Maven Central.
+
+The same config is applied to OSS and commercial repositories because release jobs always run on a
+commercial runner, which can reach the mirror (`COMMERCIAL_MAVEN_CENTRAL_MIRROR_URL`). This differs
+from the CI and `deploy-docs` workflows, where only commercial repositories use these steps.
+
 ## Adding a project-level override
 
 1. Create `config/release-train-actions/<project>/release-train-build/action.yml` (and/or `release-train-test`).
