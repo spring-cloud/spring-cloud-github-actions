@@ -22,9 +22,9 @@ run-name: "Post Release - ${{ inputs.release_version }}${{ inputs.projects != ''
 #   6. milestones-and-releases — close the release milestone, publish the GitHub release
 #                                (skip_close_milestones leaves the milestones open and still
 #                                 publishes the releases)
-#   7. website-pr              — open a PR against the website content repo: the release blog
-#                                post and the documentation.json versions on the OSS site, new
-#                                documentation.json entries on the commercial one
+#   7. website-pr              — open a PR against the OSS website content repo: the release
+#                                blog post and the documentation.json versions (OSS trains
+#                                only)
 #   8. start-site-pr           — open a PR against start.spring.io bumping the Spring Cloud
 #                                version the Initializr offers (OSS trains only)
 #   9. summary                 — one report covering everything above
@@ -45,10 +45,10 @@ run-name: "Post Release - ${{ inputs.release_version }}${{ inputs.projects != ''
 # project was really part of this train. A version carried over from an earlier release already
 # has its release and a closed milestone, so those steps become no-ops on their own.
 #
-# Hotfix releases (a 4-segment release_version, e.g. 2025.1.2.1) run only steps 1, 2, 6 and 7:
+# Hotfix releases (a 4-segment release_version, e.g. 2025.1.2.1) run only steps 1, 2 and 6:
 # there is no next snapshot train, no new milestone, and no branch to merge a hotfix back into
-# (release/<version> is itself the hotfix line). A hotfix is always commercial, so step 7
-# documents it on the commercial site and step 8 is skipped.
+# (release/<version> is itself the hotfix line). A hotfix is always commercial, so steps 7
+# and 8 are skipped too.
 #
 # See README-post-release.md for details.
 
@@ -89,7 +89,7 @@ on:
         type: boolean
         default: false
       skip_website_pr:
-        description: 'Skip creating a website (for OSS or commercial) PR.'
+        description: 'Skip creating the website PR (OSS runs only; commercial runs never create one).'
         required: false
         type: boolean
         default: false
@@ -1726,10 +1726,9 @@ jobs:
           if-no-files-found: ignore
 
   # ── The spring.io website ────────────────────────────────────────────────────────────
-  # One PR against the website content repository for whichever flavour this run is:
-  #
-  #   OSS         spring-website-content             blog post + documentation.json bumps
-  #   commercial  spring-website-commercial-content  documentation.json entries, no blog post
+  # One PR against spring-website-content (blog post + documentation.json bumps). OSS runs
+  # only: commercial and hotfix runs no longer open a PR against
+  # spring-website-commercial-content.
   #
   # The two sites keep their versions in completely different ways, so the documentation
   # halves have nothing in common beyond the file name. The OSS site lists the versions
@@ -1744,16 +1743,16 @@ jobs:
   website-pr:
     name: Website PR
     needs: [setup, verify-tags, next-snapshot-config, milestones-and-releases]
-    # next-snapshot-config only for OSS, and only because the snapshot entries on that site
-    # follow it. A commercial run needs nothing from it - the commercial site has no
-    # snapshot entries at all - and must not be gated on a job a hotfix skips outright.
+    # Commercial runs (hotfixes included, they are always commercial) open no website PR:
+    # the job is OSS only. next-snapshot-config is needed because the snapshot entries on
+    # the OSS site follow it.
     if: |
       !cancelled() &&
       needs.verify-tags.result == 'success' &&
+      needs.setup.outputs.commercial != 'true' &&
       inputs.skip_website_pr != true &&
       inputs.projects == '' &&
-      (needs.setup.outputs.commercial == 'true' ||
-       needs.setup.outputs.prerelease == 'true' ||
+      (needs.setup.outputs.prerelease == 'true' ||
        needs.next-snapshot-config.result == 'success')
     runs-on: ubuntu-latest
     steps:
@@ -1766,7 +1765,6 @@ jobs:
           GH_TOKEN: ${{ inputs.token || secrets.GH_ACTIONS_REPO_TOKEN }}
           RELEASE_VERSION: ${{ inputs.release_version }}
           RELEASE_REPO: ${{ needs.setup.outputs.release-repo }}
-          COMMERCIAL: ${{ needs.setup.outputs.commercial }}
           ENTRIES: ${{ needs.setup.outputs.entries }}
           RESOLVED: ${{ needs.verify-tags.outputs.matrix }}
           NEXT_VERSIONS: ${{ needs.setup.outputs.prerelease == 'true'
@@ -1786,7 +1784,6 @@ jobs:
           const token = process.env.GH_TOKEN;
           const releaseVersion = process.env.RELEASE_VERSION;
           const releaseRepo = process.env.RELEASE_REPO;
-          const commercial = process.env.COMMERCIAL === 'true';
           const dryRun = process.env.DRY_RUN === 'true';
           const runUrl = process.env.RUN_URL || '';
           const entries = JSON.parse(process.env.ENTRIES);
@@ -1794,9 +1791,7 @@ jobs:
           const nextVersions = JSON.parse(process.env.NEXT_VERSIONS || '{}');
           const isPrereleaseRun = process.env.PRERELEASE === 'true';
 
-          const WEBSITE = commercial
-            ? 'spring-io/spring-website-commercial-content'
-            : 'spring-io/spring-website-content';
+          const WEBSITE = 'spring-io/spring-website-content';
           const BASE = 'main';
           const CONFIG_BRANCH = 'jenkins-releaser-config';
           // Release train codenames (Northfields, Oakwood) live nowhere this workflow reads,
@@ -1846,19 +1841,10 @@ jobs:
           const label = e =>
             e.key === 'spring-cloud-release' ? 'Spring Cloud Starter Build' : titleCase(e.key);
 
-          // Every project in the train, for the OSS site: it documents the versions currently
+          // Every project in the train: the site documents the versions currently
           // being documented, and even a project that did not move needs its snapshot entry
           // following the new snapshot train.
           const projects = entries.filter(e => !['spring-boot', 'spring-vault'].includes(e.key));
-
-          // For the commercial site, only the projects with a tag of their own in the
-          // commercial repo. An oss-fallback entry carries the plain OSS version because that
-          // project has had no commercial release since the last OSS one, so there is no
-          // commercial documentation of it to add.
-          const releasedCommercially = resolved
-            .filter(e => e.resolvedIn === 'commercial')
-            .map(e => ({ key: e.project, version: e.version }))
-            .sort((a, b) => a.key.localeCompare(b.key));
 
           // The blog post's module table and its per-project headings cover what actually
           // shipped, matching the hand-written posts, which never list a project that was
@@ -1867,52 +1853,42 @@ jobs:
           // are routinely missing (there is no 2025_0_3.properties), and a hotfix file like
           // 2025_0_2_1.properties describes the state of the train just as well.
           let listed = [];
-          if (!commercial) {
-            let previousVersions = null;
-            try {
-              const names = JSON.parse(gh(['api',
-                `repos/${releaseRepo}/contents?ref=${CONFIG_BRANCH}`, '--jq', '[.[].name]']));
-              const re = new RegExp(`^${major}_${minor}(?:_\\d+)+\\.properties$`);
-              const earlier = names.filter(n => re.test(n))
-                .map(n => ({ name: n, version: n.replace(/\.properties$/, '').replace(/_/g, '.') }))
-                .filter(c => cmp(c.version, releaseVersion) < 0)
-                .sort((a, b) => cmp(a.version, b.version));
-              if (earlier.length) {
-                result.previousFile = earlier[earlier.length - 1].name;
-                const b64 = gh(['api',
-                  `repos/${releaseRepo}/contents/${result.previousFile}?ref=${CONFIG_BRANCH}`,
-                  '--jq', '.content']);
-                const text = Buffer.from(b64.replace(/\s/g, ''), 'base64').toString('utf8');
-                previousVersions = {};
-                for (const e of parseReleaserConfig(text)) previousVersions[e.key] = e.version;
-                console.log(`Comparing against ${result.previousFile} to find what was released.`);
-              }
-            } catch (err) {
-              console.log(`Could not read an earlier properties file: ${err.message}`);
+          let previousVersions = null;
+          try {
+            const names = JSON.parse(gh(['api',
+              `repos/${releaseRepo}/contents?ref=${CONFIG_BRANCH}`, '--jq', '[.[].name]']));
+            const re = new RegExp(`^${major}_${minor}(?:_\\d+)+\\.properties$`);
+            const earlier = names.filter(n => re.test(n))
+              .map(n => ({ name: n, version: n.replace(/\.properties$/, '').replace(/_/g, '.') }))
+              .filter(c => cmp(c.version, releaseVersion) < 0)
+              .sort((a, b) => cmp(a.version, b.version));
+            if (earlier.length) {
+              result.previousFile = earlier[earlier.length - 1].name;
+              const b64 = gh(['api',
+                `repos/${releaseRepo}/contents/${result.previousFile}?ref=${CONFIG_BRANCH}`,
+                '--jq', '.content']);
+              const text = Buffer.from(b64.replace(/\s/g, ''), 'base64').toString('utf8');
+              previousVersions = {};
+              for (const e of parseReleaserConfig(text)) previousVersions[e.key] = e.version;
+              console.log(`Comparing against ${result.previousFile} to find what was released.`);
             }
-
-            // Everything, when there is nothing to compare against: an over-long list is edited
-            // down in the PR, whereas silently dropping a project that did ship is not noticed.
-            const changed = previousVersions
-              ? projects.filter(e => previousVersions[e.key] !== e.version)
-              : projects.slice();
-            if (!previousVersions) {
-              console.log('No earlier properties file on this line - listing every project.');
-            }
-            listed = changed.slice().sort((a, b) => label(a).localeCompare(label(b)));
-            result.listed = listed.map(e => `${e.key}=${e.version}`);
-
-            console.log(`Modules to list (${listed.length}):`);
-            for (const e of listed) console.log(`  ${label(e)} ${e.version}`);
-          } else {
-            result.listed = releasedCommercially.map(e => `${e.key}=${e.version}`);
-            console.log(`Released commercially (${releasedCommercially.length}):`);
-            for (const e of releasedCommercially) console.log(`  ${e.key} ${e.version}`);
-            const fallback = resolved.filter(e => e.resolvedIn !== 'commercial');
-            for (const e of fallback) {
-              console.log(`  ${e.project} ${e.version} - no commercial tag, nothing to document`);
-            }
+          } catch (err) {
+            console.log(`Could not read an earlier properties file: ${err.message}`);
           }
+
+          // Everything, when there is nothing to compare against: an over-long list is edited
+          // down in the PR, whereas silently dropping a project that did ship is not noticed.
+          const changed = previousVersions
+            ? projects.filter(e => previousVersions[e.key] !== e.version)
+            : projects.slice();
+          if (!previousVersions) {
+            console.log('No earlier properties file on this line - listing every project.');
+          }
+          listed = changed.slice().sort((a, b) => label(a).localeCompare(label(b)));
+          result.listed = listed.map(e => `${e.key}=${e.version}`);
+
+          console.log(`Modules to list (${listed.length}):`);
+          for (const e of listed) console.log(`  ${label(e)} ${e.version}`);
 
           // ── b. is there already a branch for this release? ──────────────────────────
           let branchExists = false;
@@ -1987,10 +1963,7 @@ jobs:
               }
             }
           };
-          // Nothing to look for on the commercial site: it has no blog directory at all.
-          if (!commercial) {
-            try { walk('website/blog'); } catch (err) { /* no blog directory */ }
-          }
+          try { walk('website/blog'); } catch (err) { /* no blog directory */ }
 
           // No codename in the file name: it is a placeholder in the title, and a published
           // URL reading spring-cloud-2025-0-4-aka-codename-... is worse than one that simply
@@ -1998,11 +1971,7 @@ jobs:
           const blogFile =
             `blog/${today.slice(0, 4)}/${today.slice(5, 7)}/spring-cloud-${dashed}-has-been-released.md`;
 
-          if (commercial) {
-            // Commercial releases are not announced on the commercial site - it has no blog -
-            // so this PR is the documentation entries and nothing else.
-            result.blogStatus = 'none';
-          } else if (existingPosts.length) {
+          if (existingPosts.length) {
             result.blogFile = existingPosts[0];
             result.blogStatus = 'already-exists';
             console.log(`A post for ${releaseVersion} already exists (${existingPosts[0]}) - ` +
@@ -2139,28 +2108,12 @@ jobs:
           }
 
           // ── d. documentation.json ───────────────────────────────────────────────────
-          // The two sites record their versions in ways that have nothing in common beyond
-          // the file name, so this is two separate passes - each iterating an empty list on
-          // the other flavour's run.
           const docFor = key => key === 'spring-cloud-release' ? 'spring-cloud' : key;
           const lineOf = v => v.split('.').slice(0, 2).join('.');
 
-          // ── d1. the commercial site: one appended entry per released version ────────
-          // These files are an archive. Every commercial release keeps its own
-          // GENERAL_AVAILABILITY entry, nothing is ever edited, and there are no SNAPSHOT
-          // entries - so a release appends.
-          //
-          // The new entry is cloned from the newest existing entry on the same major.minor
-          // line, as raw text with the version substituted, rather than assembled from
-          // fields: there is no single shape to assemble. Field order differs between files
-          // (spring-cloud-gateway writes version first, spring-cloud-task writes api first),
-          // ref is a versioned URL on the older lines and a static one on the newer, and
-          // githubTag carries a v prefix in most files but not all. The newest entry on the
-          // line is the only reliable statement of what this project's entries look like now.
-          //
-          // Splicing at line level is safe because every file in that repository is laid out
-          // identically: one entry per '  {' ... '  }' block, one field per line. A file that
-          // is not is reported rather than guessed at.
+          // Entries are spliced in as raw text at line level, which is safe because every file
+          // is laid out identically: one entry per '  {' ... '  }' block, one field per line.
+          // A file that is not is reported rather than guessed at.
           const NUMERIC = /^\d+(\.\d+)*$/;
           const entryBlocks = fileLines => {
             const blocks = [];
@@ -2175,179 +2128,7 @@ jobs:
             return blocks;
           };
 
-          for (const e of (commercial ? releasedCommercially : [])) {
-            const rel = `project/${docFor(e.key)}/documentation.json`;
-            const file = `website/${rel}`;
-            const rec = {
-              project: e.key, file: rel, added: '', from: '', fallback: false,
-              legacyTemplate: false, status: 'unchanged',
-            };
-            result.docs.push(rec);
-
-            // spring-cloud-build has no page on the site, so it has no file here.
-            if (!fs.existsSync(file)) {
-              rec.status = 'no-file';
-              console.log(`${rel}: not on the site - skipped.`);
-              continue;
-            }
-
-            const original = fs.readFileSync(file, 'utf8');
-            let list;
-            try {
-              list = JSON.parse(original);
-            } catch (err) {
-              rec.status = 'unparseable';
-              console.log(`${rel}: could not be parsed - skipped.`);
-              continue;
-            }
-
-            const lines = original.split('\n');
-            const blocks = entryBlocks(lines);
-            if (blocks.length !== list.length) {
-              rec.status = 'unrecognised-format';
-              console.log(`${rel}: ${list.length} entries but ${blocks.length} recognised ` +
-                'blocks - skipped.');
-              continue;
-            }
-
-            // Idempotent on its own: a version carried over from an earlier train was
-            // documented when it was released, and is left exactly as it is.
-            if (list.some(x => x.version === e.version)) {
-              rec.status = 'already-listed';
-              console.log(`${rel}: ${e.version} is already listed.`);
-              continue;
-            }
-
-            const target = lineOf(e.version);
-            const usable = list
-              .map((x, i) => i)
-              .filter(i => NUMERIC.test(list[i].version || ''));
-            const newest = candidates => candidates.reduce(
-              (best, i) => (best < 0 || cmp(list[i].version, list[best].version) > 0 ? i : best),
-              -1);
-
-            // A version in a ref means the pre-Antora docs layout, where every version was
-            // published under its own path. Antora URLs carry no version at all.
-            const versionInRef = x => {
-              const ref = x.ref || '';
-              return ref.includes('{version}') || (!!x.version && ref.includes(x.version));
-            };
-
-            let anchor = newest(usable.filter(i => lineOf(list[i].version) === target));
-            if (anchor < 0) {
-              // No entry on this line yet, so this is the first commercial release of a new
-              // line - which means Antora, which means the ref must not carry a version. So
-              // the template has to be an entry whose ref already has none, even if a legacy
-              // entry is newer: cloning a .../docs/<version>/reference/html/ ref would
-              // substitute this version into a path that only exists for the old layout.
-              rec.fallback = true;
-              anchor = newest(usable.filter(i => !versionInRef(list[i])));
-              if (anchor < 0) {
-                // Nothing but legacy entries in the whole file. Every project in a current
-                // train has an Antora entry by now, so this is either a project long retired
-                // or one being documented with Antora for the first time - and the ref needs
-                // writing by hand either way, so the PR says so.
-                anchor = newest(usable);
-                rec.legacyTemplate = true;
-              }
-            }
-            if (anchor < 0) {
-              rec.status = 'no-template';
-              console.log(`${rel}: no entry to clone one from - skipped.`);
-              continue;
-            }
-
-            const template = list[anchor];
-            // Bounded so a template version of 4.1.1 cannot rewrite the 4.1.10 next to it,
-            // and unbounded enough that the v of githubTag and the slashes around a versioned
-            // ref path do not stop it matching.
-            const bounded = new RegExp(
-              `(?<![\\d.])${template.version.replace(/\./g, '\\.')}(?![\\d.])`, 'g');
-            let block = lines.slice(blocks[anchor].start, blocks[anchor].end + 1)
-              .map(l => l.replace(bounded, e.version));
-
-            // githubTag is derived, never inherited. Substitution only rewrites fields that
-            // contain the template's own version, so a template whose tag disagrees with its
-            // version hands that straight to the new entry - spring-cloud-gateway carries
-            // version 4.3.4.1 with githubTag v5.0.1.1, which is how a 4.3.6 entry ended up
-            // tagged v5.0.1.1. Whether the prefix is a v is a per-file convention, so it is
-            // read from the entries in this file that are self-consistent.
-            let withV = 0, without = 0;
-            for (const x of list) {
-              if (!x.version || !x.githubTag) continue;
-              if (x.githubTag === `v${x.version}`) withV++;
-              else if (x.githubTag === x.version) without++;
-            }
-            const prefix = (withV || without)
-              ? (withV >= without ? 'v' : '')
-              : ((template.githubTag || '').startsWith('v') ? 'v' : '');
-            block = block.map(l =>
-              l.replace(/^(\s*"githubTag"\s*:\s*")[^"]*(")/, `$1${prefix}${e.version}$2`));
-
-            // Any full version left in the block that is not the new one came from a template
-            // that was already inconsistent - gateway's 4.0.9 entry has a ref pointing at
-            // 4.0.10 - and substitution cannot have fixed it, because it never contained the
-            // template's version to begin with. The entry is still added, since the version
-            // and tag are right and a missing entry is worse, but it is reported so the PR
-            // says which field to look at.
-            // The qualifier is part of the version: without it, cloning for 5.1.0-M1 would
-            // match the bare 5.1.0 inside it and report the entry's own version as a stray.
-            const strays = [...new Set(
-              (block.join('\n').match(/\d+\.\d+\.\d+(?:\.\d+)?(?:-(?:M|RC)\d+)?/g) || [])
-              .filter(v => v !== e.version))];
-            if (strays.length) {
-              rec.strays = strays;
-              problem(`${rel}: the ${template.version} entry it was cloned from carries ` +
-                `${strays.map(v => `'${v}'`).join(', ')} - check the new entry's ref`);
-            }
-
-            // Where it goes: alongside the newest entry on its line, on whichever side keeps
-            // that group's own ordering. The groups are contiguous but not consistently
-            // sorted - the 4.1 group in spring-cloud-config runs 4.1.10, 4.1.9, 4.1.8 - and
-            // following the local direction is what keeps this to one added block sitting
-            // with its siblings rather than a reordering of the file.
-            let first = list.length - 1, last = list.length - 1;
-            if (!rec.fallback) {
-              first = last = anchor;
-              while (first > 0 && lineOf(list[first - 1].version) === target) first--;
-              while (last < list.length - 1 && lineOf(list[last + 1].version) === target) last++;
-            }
-
-            if (cmp(list[first].version, list[last].version) > 0) {
-              block[block.length - 1] = '  },';
-              lines.splice(blocks[first].start, 0, ...block);
-            } else if (lines[blocks[last].end] === '  }') {
-              // Going in after the array's last entry, which moves the trailing comma onto it.
-              lines[blocks[last].end] = '  },';
-              block[block.length - 1] = '  }';
-              lines.splice(blocks[last].end + 1, 0, ...block);
-            } else {
-              block[block.length - 1] = '  },';
-              lines.splice(blocks[last].end + 1, 0, ...block);
-            }
-
-            // The splice is a text edit, so prove the result is still the same JSON plus one
-            // entry before writing it. Cheap, and the alternative is a broken site.
-            const updated = lines.join('\n');
-            let check = null;
-            try { check = JSON.parse(updated); } catch (err) { /* check stays null */ }
-            if (!check || check.length !== list.length + 1 ||
-                !check.some(x => x.version === e.version)) {
-              rec.status = 'error';
-              console.log(`${rel}: the edit did not produce the expected JSON - left alone.`);
-              continue;
-            }
-
-            fs.writeFileSync(file, updated);
-            rec.status = 'added';
-            rec.added = e.version;
-            rec.from = template.version;
-            console.log(`${rel}: added ${e.version}, cloned from ${template.version}` +
-              (rec.fallback ? ` - first ${target} entry` : '') +
-              (rec.legacyTemplate ? ', and only pre-Antora refs to clone - CHECK THE REF' : ''));
-          }
-
-          // ── d2. the OSS site: the versions bumped in place ─────────────────────────
+          // ── the versions bumped in place ─────────────────────────
           // Applied to every project in the train, not just the ones that moved: a project
           // whose version is unchanged simply produces no diff, and its snapshot entry still
           // has to follow the new snapshot train. Each file holds one GENERAL_AVAILABILITY
@@ -2365,7 +2146,7 @@ jobs:
           //
           // So a reader never sees a milestone listed next to the GA that supersedes it, and
           // the line only ever grows by one entry however many pre-releases it takes.
-          for (const e of (commercial ? [] : projects)) {
+          for (const e of projects) {
             const rel = `project/${docFor(e.key)}/documentation.json`;
             const file = `website/${rel}`;
             const rec = { project: e.key, file: rel, ga: '', snapshot: '', prerelease: '', status: 'unchanged' };
@@ -2417,8 +2198,8 @@ jobs:
               return text !== before;
             };
 
-            // No githubTag handling here, unlike the commercial pass above: entries on the
-            // OSS site do not carry that field at all. An entry is identified by its version
+            // No githubTag handling: entries on the OSS site do not carry that field at
+            // all. An entry is identified by its version
             // and its ref, and both are handled explicitly.
 
             const target = lineOf(e.version);
@@ -2517,9 +2298,8 @@ jobs:
 
             if (rec.status === 'needs-entry') {
               // ── first pre-release of a new line: clone an entry for it ──────────────
-              // Same shape as the commercial path above and for the same reason: these
-              // files have no single entry shape to assemble from fields, so the newest
-              // entry that already looks right is copied as text.
+              // These files have no single entry shape to assemble from fields, so the
+              // newest entry that already looks right is copied as text.
               const lines = text.split('\n');
               const blocks = entryBlocks(lines);
               if (blocks.length !== list.length) {
@@ -2730,13 +2510,11 @@ jobs:
             console.log(`Wrote the diff to this job's summary${omitted ? ` (${omitted} file(s) omitted)` : ''}.`);
           }
 
-          const title = commercial
-            ? `Update documentation for Spring Cloud ${releaseVersion} commercial release`
-            : `Spring Cloud ${releaseVersion} release updates`;
+          const title = `Spring Cloud ${releaseVersion} release updates`;
 
           const P = [];
           P.push(`Generated by the [post release workflow](${runUrl}) for Spring Cloud ` +
-            `${releaseVersion}${commercial ? ' (commercial)' : ''}.`);
+            `${releaseVersion}.`);
           P.push('');
           // Only when this run wrote the post. When one already existed the PR is nothing but
           // documentation.json bumps, and a checklist about a file it does not touch would
@@ -2763,31 +2541,8 @@ jobs:
               'this PR only carries the documentation versions.');
             P.push('');
           }
-          // `added` is the commercial site's shape: a new GA entry appended per release. The
-          // OSS site is edited in place, and the new PRERELEASE entry an M1 creates there is
-          // reported through `prerelease` alongside the other in-place changes.
-          const added = commercial ? result.docs.filter(d => d.status === 'added') : [];
           const bumped = result.docs.filter(d => d.ga || d.snapshot || d.prerelease);
           const anyPrerelease = bumped.some(d => d.prerelease);
-          if (added.length) {
-            P.push('### documentation.json');
-            P.push('');
-            P.push('One new `GENERAL_AVAILABILITY` entry per project released in this train, ' +
-              'each cloned from an existing entry so it keeps that project\'s `ref` and ' +
-              '`githubTag` conventions — the newest on the same line, or the newest with an ' +
-              'Antora `ref` when the line is new.');
-            P.push('');
-            P.push('| Project | Added | Cloned from |');
-            P.push('|---|---|---|');
-            for (const d of added) {
-              // Cloning across lines is normal for the first release of a line and needs no
-              // comment - the ref it copied carries no version, so it is right as it stands.
-              // Having had nothing but pre-Antora entries to clone from does need one.
-              P.push(`| \`${d.project}\` | ${d.added} | ${d.from}` +
-                `${d.legacyTemplate ? ' — **only pre-Antora `ref`s in this file, check it**' : ''} |`);
-            }
-            P.push('');
-          }
           if (bumped.length) {
             P.push('### documentation.json');
             P.push('');
@@ -3742,25 +3497,12 @@ jobs:
               L.push(`- blog post \`${web.blogFile}\` — ${web.blogStatus}`);
             }
             const docs = web.docs || [];
-            // The commercial site is appended to, the OSS site is edited in place, so the two
-            // have nothing to report in common.
-            if (commercial) {
-              const addedDocs = docs.filter(d => d.status === 'added');
-              L.push(`- \`documentation.json\` — ${addedDocs.length} new ` +
-                `${addedDocs.length === 1 ? 'entry' : 'entries'}`);
-              for (const d of addedDocs.filter(d => d.legacyTemplate)) {
-                L.push(`  - ⚠️ \`${d.project}\` ${d.added} — this file has nothing but ` +
-                  'pre-Antora entries, so its `ref` was cloned from ' +
-                  `\`${d.from}\` and carries a version in the path. Check it.`);
-              }
-            } else {
-              const touched = docs.filter(d => d.ga || d.snapshot || d.prerelease);
-              L.push(`- \`documentation.json\` — ${touched.length} project(s) updated`);
-              L.push(web.previousFile
-                ? `- modules listed: everything that changed since \`${web.previousFile}\``
-                : '- modules listed: every project in the train — there was no earlier ' +
-                  'properties file on this line to compare against');
-            }
+            const touched = docs.filter(d => d.ga || d.snapshot || d.prerelease);
+            L.push(`- \`documentation.json\` — ${touched.length} project(s) updated`);
+            L.push(web.previousFile
+              ? `- modules listed: everything that changed since \`${web.previousFile}\``
+              : '- modules listed: every project in the train — there was no earlier ' +
+                'properties file on this line to compare against');
             // Anything the edit could not be applied to cleanly. Reported rather than failed:
             // the PR is still worth having with one file left for a human.
             const odd = docs.filter(d =>
