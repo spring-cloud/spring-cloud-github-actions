@@ -1,0 +1,44 @@
+version: 2
+updates:
+  # Keeps the SHA-pinned third-party actions current. Dependabot rewrites both the
+  # SHA and the trailing `# vX` comment.
+  #
+  # "/" covers .github/workflows; the glob covers the composite actions, which
+  # Dependabot does not discover from "/" on its own.
+  - package-ecosystem: github-actions
+    directories:
+      - "/"
+      - "/.github/actions/*"
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+    ignore:
+      # Internal references are deliberately @main on main and are rewritten to the
+      # release SHA by release-spring-cloud-github-action.yml. Dependabot must not
+      # touch them.
+      - dependency-name: "spring-cloud/spring-cloud-github-actions*"
+    commit-message:
+      prefix: "Bump"
+
+  # Each action commits its bundled dist/, and Dependabot does not rebuild it.
+  # rebuild-dist-dependabot.yml does that on Dependabot PRs. Runtime and dev
+  # dependencies are grouped separately so the dev-only PR, which leaves dist/
+  # unchanged, is not held up by the runtime one.
+  - package-ecosystem: npm
+    directories:
+      - "/.github/actions/*"
+      - "/.github/scripts"
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      npm-runtime:
+        dependency-type: production
+      npm-dev:
+        dependency-type: development
+    commit-message:
+      prefix: "Bump"
