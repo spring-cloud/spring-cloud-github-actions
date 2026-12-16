@@ -196,7 +196,7 @@ jobs:
           git config user.email "svc.spring-builds@broadcom.com"
           git checkout -B "$BRANCH"
           git add -A -- \
-            '.github/actions/*/package.json' '.github/actions/*/package-lock.json' '.github/actions/*/dist' \
+            '.github/actions/*/package.json' '.github/actions/*/package-lock.json' '.github/actions/*/dist/*' \
             '.github/scripts/package.json' '.github/scripts/package-lock.json'
           git commit -s --quiet -m "Update npm dependencies"
           git push --force origin "$BRANCH"
