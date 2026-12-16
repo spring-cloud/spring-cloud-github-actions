@@ -22,27 +22,7 @@ updates:
       # touch them.
       - dependency-name: "spring-cloud/spring-cloud-github-actions*"
 
-  # Each action commits its bundled dist/, and Dependabot does not rebuild it.
-  # rebuild-dist-dependabot.yml does that on Dependabot PRs. Runtime and dev
-  # dependencies are grouped separately so the dev-only PR, which leaves dist/
-  # unchanged, is not held up by the runtime one.
-  - package-ecosystem: npm
-    directories:
-      - "/.github/actions/*"
-      - "/.github/scripts"
-    schedule:
-      interval: weekly
-      day: monday
-    groups:
-      npm-runtime:
-        dependency-type: production
-        update-types: [minor, patch]
-      npm-dev:
-        dependency-type: development
-        update-types: [minor, patch]
-    ignore:
-      # Major bumps of the Actions toolkit change how the bundled actions load and
-      # run, and the dist/ rebuild cannot tell whether the result still works.
-      # Review these by hand.
-      - dependency-name: "@actions/*"
-        update-types: ["version-update:semver-major"]
+  # npm is deliberately absent. Dependabot cannot open PRs for manifests under
+  # .github/ - GitHub rejects them with "400 invalid or unauthorized changes" (see
+  # dependabot-core #17252) - and every JavaScript action here lives there.
+  # update-npm-dependencies.yml does that job instead, and rebuilds dist/.

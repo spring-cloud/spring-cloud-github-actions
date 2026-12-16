@@ -1,0 +1,259 @@
+name: Update npm Dependencies
+
+run-name: "Update npm Dependencies${{ (github.event_name != 'schedule' && inputs.dry_run != false) && ' - Dry Run' || '' }}"
+
+# Opens (or refreshes) one pull request that bumps the npm dependencies of every
+# JavaScript action and of .github/scripts, and rebuilds each action's committed dist/.
+#
+# This exists because Dependabot cannot do it. GitHub rejects Dependabot's pull
+# requests for any non-`github-actions` manifest under .github/ with
+# "400 invalid or unauthorized changes" (dependabot-core #17252), and every JavaScript
+# action here lives under .github/actions. dependabot.yml still covers the
+# github-actions ecosystem.
+#
+# Policy:
+#   * Minor and patch bumps only. A new major version is skipped; those need a human,
+#     in particular for @actions/*, whose majors change how a bundled action loads.
+#     Skipped majors are collected into one tracking issue (see the last step) so they
+#     are visible and can be scheduled, not silently forgotten.
+#   * Versions stay pinned exactly (package.json already pins them), so the lockfile
+#     and manifest move together.
+#   * Install scripts never run (--ignore-scripts). ncc only needs the packages' files.
+#   * Each directory is tried on its own. If its build or tests fail after the bump,
+#     that directory is reverted and reported in the PR body, and the others still go
+#     through - one broken package does not block the rest.
+#
+# One PR on a fixed branch, force-pushed from the default branch each run, so there is
+# never more than one open and a stale one is simply regenerated.
+#
+# The PR is opened with GH_ACTIONS_REPO_TOKEN rather than GITHUB_TOKEN so that
+# verify-dist and the test workflows run on it; events caused by GITHUB_TOKEN do not
+# trigger workflows.
+
+on:
+  # Paired entries hold the run at ~8:00am Eastern year-round, the same shape the other
+  # scheduled workflows here use. A scheduled run opens the PR for real.
+  schedule:
+    - cron: '0 12 * 3-10 1'      # ~8:00am EDT Monday, March-October
+    - cron: '0 13 * 11,12,1,2 1' # ~8:00am EST Monday, November-February
+
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run, if checked nothing is pushed and no PR is opened, but the job summary shows what would change'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-npm-dependencies
+  cancel-in-progress: false
+
+env:
+  BRANCH: automation/update-npm-dependencies
+
+jobs:
+  update:
+    name: Update npm dependencies
+    if: github.repository_owner == 'spring-cloud'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          token: ${{ secrets.GH_ACTIONS_REPO_TOKEN }}
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '20'
+
+      - name: Bump dependencies, rebuild, and test
+        run: |
+          set -euo pipefail
+
+          report="$RUNNER_TEMP/updates.md"
+          : > "$report"
+          failed="$RUNNER_TEMP/failed.md"
+          : > "$failed"
+          majors="$RUNNER_TEMP/majors.md"
+          : > "$majors"
+          root=$(pwd)
+
+          mapfile -t dirs < <(
+            find .github/actions .github/scripts -maxdepth 2 -name package.json \
+              -not -path '*/node_modules/*' -exec dirname {} \; | sort
+          )
+          echo "Found ${#dirs[@]} npm projects"
+
+          for dir in "${dirs[@]}"; do
+            echo "::group::$dir"
+            cd "$root/$dir"
+
+            npm ci --ignore-scripts --no-audit --no-fund --silent
+
+            # `npm outdated` exits 1 when anything is outdated, so it must not trip -e.
+            outdated=$(npm outdated --json || true)
+            [[ -z "$outdated" ]] && outdated='{}'
+
+            # Same major only: skip anything whose latest crosses a major boundary.
+            updates=$(jq -r '
+              to_entries[]
+              | select(.value.current and .value.latest and .value.current != .value.latest)
+              | select((.value.current | split(".")[0]) == (.value.latest | split(".")[0]))
+              | "\(.key)@\(.value.latest)"' <<< "$outdated")
+            changes=$(jq -r '
+              to_entries[]
+              | select(.value.current and .value.latest and .value.current != .value.latest)
+              | select((.value.current | split(".")[0]) == (.value.latest | split(".")[0]))
+              | "\(.key) \(.value.current) -> \(.value.latest)"' <<< "$outdated")
+
+            # Majors are not applied; they are collected for the tracking issue.
+            major_changes=$(jq -r '
+              to_entries[]
+              | select(.value.current and .value.latest)
+              | select((.value.current | split(".")[0]) != (.value.latest | split(".")[0]))
+              | "\(.key) \(.value.current) -> \(.value.latest)"' <<< "$outdated")
+            if [[ -n "$major_changes" ]]; then
+              {
+                echo "- \`$dir\`"
+                sed 's/^/  - /' <<< "$major_changes"
+              } >> "$majors"
+            fi
+
+            if [[ -z "$updates" ]]; then
+              echo "Up to date (within the current major)"
+              echo "::endgroup::"
+              continue
+            fi
+            echo "$changes"
+
+            # Explicit `|| return 1`, not set -e: errexit is ignored for anything run as
+            # the condition of an `if`, so a failed build would otherwise be missed.
+            apply_and_verify() {
+              # shellcheck disable=SC2086 # word splitting of the package list is intended
+              npm install --save-exact --ignore-scripts --no-audit --no-fund --silent $updates || return 1
+              if jq -e '.scripts.build' package.json > /dev/null; then npm run build || return 1; fi
+              if [[ -d __tests__ ]]; then npm test || return 1; fi
+            }
+            if apply_and_verify; then
+              {
+                echo "- \`$dir\`"
+                sed 's/^/  - /' <<< "$changes"
+              } >> "$report"
+            else
+              echo "::warning::$dir failed to build or test after the update; reverting it"
+              git checkout -- .
+              git clean -fdq -- .
+              {
+                echo "- \`$dir\`"
+                sed 's/^/  - /' <<< "$changes"
+              } >> "$failed"
+            fi
+            echo "::endgroup::"
+          done
+
+          cd "$root"
+          echo "report=$report" >> "$GITHUB_ENV"
+          echo "failed=$failed" >> "$GITHUB_ENV"
+          echo "majors=$majors" >> "$GITHUB_ENV"
+
+          {
+            echo "### Updated"
+            if [[ -s "$report" ]]; then cat "$report"; else echo "_nothing_"; fi
+            if [[ -s "$failed" ]]; then
+              echo ""
+              echo "### Reverted - build or tests failed after the bump"
+              cat "$failed"
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY" > "$RUNNER_TEMP/body.md"
+          if [[ -s "$majors" ]]; then
+            {
+              echo ""
+              echo "### Major updates available (not applied)"
+              cat "$majors"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "body=$RUNNER_TEMP/body.md" >> "$GITHUB_ENV"
+
+      - name: Open or refresh the pull request
+        # `schedule` events carry no inputs, so inputs.dry_run is null there. Treat only
+        # an explicit manual dry run as one; a scheduled run opens the PR.
+        if: github.event_name == 'schedule' || inputs.dry_run == false
+        env:
+          GH_TOKEN: ${{ secrets.GH_ACTIONS_REPO_TOKEN }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! -s "$report" ]]; then
+            echo "No dependency updates - no pull request needed"
+            exit 0
+          fi
+
+          git config user.name  "Spring Builds"
+          git config user.email "svc.spring-builds@broadcom.com"
+          git checkout -B "$BRANCH"
+          git add -A -- \
+            '.github/actions/*/package.json' '.github/actions/*/package-lock.json' '.github/actions/*/dist' \
+            '.github/scripts/package.json' '.github/scripts/package-lock.json'
+          git commit -s --quiet -m "Update npm dependencies"
+          git push --force origin "$BRANCH"
+
+          existing=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [[ -n "$existing" ]]; then
+            gh pr edit "$existing" --body-file "$body"
+            echo "Refreshed PR #$existing"
+          else
+            gh pr create --base "$BASE" --head "$BRANCH" \
+              --title "Update npm dependencies" --body-file "$body"
+          fi
+
+      # One standing issue lists every major update that is available but was not
+      # applied. It is edited in place when the list changes, and closed when there
+      # is nothing left, so it is a to-do list rather than a weekly stream of new
+      # issues. Runs even when there are no minor/patch updates to open a PR for.
+      - name: Update the major-updates tracking issue
+        if: always() && (github.event_name == 'schedule' || inputs.dry_run == false)
+        env:
+          GH_TOKEN: ${{ secrets.GH_ACTIONS_REPO_TOKEN }}
+          TITLE: Major npm dependency updates available
+        run: |
+          set -euo pipefail
+
+          [[ -n "${majors:-}" && -f "$majors" ]] || { echo "No majors report - the update step did not finish"; exit 0; }
+
+          existing=$(gh issue list --state open --search "\"$TITLE\" in:title" \
+            --json number,title --jq "map(select(.title == \"$TITLE\")) | .[0].number // empty")
+
+          if [[ ! -s "$majors" ]]; then
+            if [[ -n "$existing" ]]; then
+              gh issue close "$existing" --comment "No major updates are outstanding any more."
+              echo "Closed #$existing"
+            else
+              echo "No major updates and no open issue"
+            fi
+            exit 0
+          fi
+
+          {
+            echo "These npm dependencies have a new **major** version. \`update-npm-dependencies.yml\` never applies majors, so each needs a manual upgrade (check the release notes, rebuild \`dist/\`, run the tests)."
+            echo ""
+            cat "$majors"
+            echo ""
+            echo "_Maintained by [update-npm-dependencies](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/workflows/update-npm-dependencies.yml); edited in place when the list changes and closed when it is empty._"
+          } > "$RUNNER_TEMP/issue.md"
+
+          if [[ -n "$existing" ]]; then
+            # Only edit when the content changed, so the issue is not bumped every week.
+            current=$(gh issue view "$existing" --json body --jq .body)
+            if [[ "$current" == "$(cat "$RUNNER_TEMP/issue.md")" ]]; then
+              echo "Issue #$existing is already current"
+            else
+              gh issue edit "$existing" --body-file "$RUNNER_TEMP/issue.md"
+              echo "Updated #$existing"
+            fi
+          else
+            gh issue create --title "$TITLE" --body-file "$RUNNER_TEMP/issue.md"
+          fi
