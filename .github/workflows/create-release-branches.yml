@@ -61,7 +61,7 @@ jobs:
       has_work: ${{ steps.plan.outputs.has_work }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Work out which projects need a release branch
         id: plan
@@ -82,7 +82,7 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # The commercial workflow takes the branch to cut from as an input; the other two
       # derive it themselves. Same resolution create-oss-release-branch uses, against the

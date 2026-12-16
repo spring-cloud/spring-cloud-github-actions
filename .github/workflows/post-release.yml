@@ -134,7 +134,7 @@ jobs:
       # with dependabot-scan and dependabot-triage.yml. Every other job here reaches
       # GitHub over the API rather than the working tree, which is why this job had no
       # checkout before.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Parse releaser config and build matrix
         id: parse
@@ -527,7 +527,7 @@ jobs:
       versions: ${{ steps.write.outputs.versions }}
     steps:
       # Only so the script below can require .github/scripts/.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Write the next snapshot properties file
         id: write
@@ -693,7 +693,7 @@ jobs:
 
       - name: Upload result
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: result-snapshot-config
           path: result-snapshot-config.json
@@ -716,7 +716,7 @@ jobs:
       matrix: ${{ fromJson(needs.verify-tags.outputs.matrix) }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # Done as a separate read-only step so a dry run can report what would happen. The
       # create-milestone action performs the same check itself, so this is also what keeps the
@@ -812,7 +812,7 @@ jobs:
 
       - name: Upload result
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: result-newmilestone-${{ steps.record.outputs.safe-name || matrix.project }}
           path: result-newmilestone-*.json
@@ -839,7 +839,7 @@ jobs:
       matrix: ${{ fromJson(needs.verify-tags.outputs.matrix) }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           # Do not persist this repository's GITHUB_TOKEN as a git extraheader; it would
           # override the credentials baked into the target repo's remote URL below.
@@ -1386,7 +1386,7 @@ jobs:
 
       - name: Upload result
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: result-mergeback-${{ steps.record.outputs.safe-name || matrix.project }}
           path: result-mergeback-*.json
@@ -1414,7 +1414,7 @@ jobs:
       # a run which must still publish.
       - name: Download the merge back results
         continue-on-error: true
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: result-mergeback-*
           merge-multiple: true
@@ -1719,7 +1719,7 @@ jobs:
 
       - name: Upload result
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: result-milestones-${{ steps.run.outputs.safe-name || matrix.project }}
           path: result-milestones-*.json
@@ -1757,7 +1757,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # Only so the script below can require .github/scripts/.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Build the website changes and open the PR
         id: run
@@ -2603,7 +2603,7 @@ jobs:
 
       - name: Upload result
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: result-website
           path: result-website.json
@@ -2613,7 +2613,7 @@ jobs:
       # one is only ever read by a person, and on a dry run it is the whole point of the run.
       - name: Upload the diff
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: website-changes
           path: website-changes.diff
@@ -2652,7 +2652,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # Only so the script below can require .github/scripts/.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Bump the Spring Cloud version and open the PR
         id: run
@@ -2827,7 +2827,7 @@ jobs:
 
       - name: Upload result
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: result-startsite
           path: result-startsite.json
@@ -3284,7 +3284,7 @@ jobs:
 
       - name: Upload result
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: result-board
           path: result-board.json
@@ -3298,7 +3298,7 @@ jobs:
     steps:
       - name: Download results
         continue-on-error: true
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: result-*
           merge-multiple: true
