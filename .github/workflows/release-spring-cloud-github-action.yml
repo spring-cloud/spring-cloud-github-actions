@@ -20,7 +20,9 @@ name: Release Spring Cloud GitHub Actions
 # cannot take an expression, so the ref cannot be templated at runtime. The only
 # way a tag can be self-consistent is for the tagged commit to carry the version
 # in those refs, so this workflow rewrites them on a detached commit and tags
-# that. The tagged commit therefore intentionally differs from main by exactly
+# that. The refs are written as the SHA of the commit being released (the parent
+# of the tagged commit) with the version as a trailing comment, because a tag
+# can be moved or deleted and a SHA cannot. The tagged commit therefore intentionally differs from main by exactly
 # those ref lines.
 #
 # Access control: workflow_dispatch already requires write access, and the
@@ -72,7 +74,7 @@ jobs:
       milestone: ${{ steps.resolve.outputs.milestone }}
       next-milestone: ${{ steps.resolve.outputs.next-milestone }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           fetch-tags: true
@@ -172,7 +174,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: release
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           fetch-tags: true
@@ -187,6 +189,28 @@ jobs:
           # Detached, so the rewrite never lands on main - main keeps @main and
           # stays the branch everyone develops against.
           git checkout --detach --quiet
+
+          # The commit being released, before the rewrite. Internal refs pin THIS
+          # SHA (tag as a trailing comment), not the tag: a tag can be deleted or
+          # moved, a SHA cannot. A commit cannot contain its own SHA, so refs point
+          # at the parent of the tagged commit. That is sound because the only
+          # things referenced this way are actions under .github/actions, and none
+          # of them reference a sibling by absolute ref (determine-matrix inlines
+          # is-commercial-repo for exactly this reason). The leftover check below
+          # enforces that no @main survives anywhere.
+          BASE_SHA=$(git rev-parse HEAD)
+
+          # Pinning to the parent only holds if nothing at the parent points
+          # onward at @main. Composite actions are the only things referenced
+          # that way, so none may reference a sibling by absolute ref.
+          nested=$(grep -rn 'uses: spring-cloud/spring-cloud-github-actions/' \
+            .github/actions --include='action.yml' \
+            | grep -v 'add-commercial-release-files/action.yml' || true)
+          if [[ -n "$nested" ]]; then
+            echo "::error::A composite action references a sibling by absolute ref; it would follow @main from a pinned release. Inline it or restructure:"
+            echo "$nested"
+            exit 1
+          fi
 
           mapfile -t files < <(
             grep -rl 'uses: spring-cloud/spring-cloud-github-actions/[^ ]*@main' \
@@ -203,7 +227,7 @@ jobs:
           printf 'Pinning to %s in:\n' "$VERSION"
           printf '  %s\n' "${files[@]}"
 
-          sed -i "s|\(uses: spring-cloud/spring-cloud-github-actions/[^ ]*\)@main|\1@${VERSION}|g" "${files[@]}"
+          sed -i "s|\(uses: spring-cloud/spring-cloud-github-actions/[^ ]*\)@main[[:space:]]*\$|\1@${BASE_SHA} # ${VERSION}|" "${files[@]}"
 
           # add-commercial-release-files writes a workflow into consumer repos and
           # examples/ is copied by hand; both must keep whatever ref consumers are
@@ -226,7 +250,7 @@ jobs:
 
           git config user.name  "Spring Builds"
           git config user.email "svc.spring-builds@broadcom.com"
-          git commit --quiet -am "Pin internal action references to ${VERSION}"
+          git commit --quiet -am "Pin internal action references to ${VERSION} (${BASE_SHA})"
           echo "release_sha=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
       - name: Create and push tags

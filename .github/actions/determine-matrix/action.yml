@@ -39,17 +39,29 @@ runs:
   using: 'composite'
   steps:
     - name: Checkout config repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       with:
         repository: spring-cloud/spring-cloud-github-actions
         ref: ${{ inputs.config-ref }}
         path: github-actions-config
 
+    # Same logic as the is-commercial-repo action, inlined on purpose: a composite
+    # action cannot reference a sibling at its own commit, and an absolute @main
+    # ref here would let a pinned release follow main for this step.
     - name: Check if commercial repository
       id: is-commercial
-      uses: spring-cloud/spring-cloud-github-actions/.github/actions/is-commercial-repo@main
-      with:
-        repository: ${{ inputs.repository }}
+      shell: bash
+      env:
+        REPOSITORY: ${{ inputs.repository }}
+      run: |
+        REPO_NAME="${REPOSITORY#*/}"
+        if [[ "$REPO_NAME" == *"-commercial" ]]; then
+          echo "commercial=true" >> "$GITHUB_OUTPUT"
+          echo "base-repo-name=${REPO_NAME%-commercial}" >> "$GITHUB_OUTPUT"
+        else
+          echo "commercial=false" >> "$GITHUB_OUTPUT"
+          echo "base-repo-name=$REPO_NAME" >> "$GITHUB_OUTPUT"
+        fi
 
     - name: Determine branches and JDK versions
       id: determine-matrix

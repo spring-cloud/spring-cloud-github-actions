@@ -77,7 +77,7 @@ jobs:
       internal: ${{ steps.parse.outputs.internal }}
     steps:
       # Only so the inline scripts below can require .github/scripts/.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Parse releaser config and build matrix
         id: parse
@@ -281,7 +281,7 @@ jobs:
       matrix: ${{ fromJson(needs.setup.outputs.matrix) }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           # Do not persist this repository's GITHUB_TOKEN as a git extraheader; it would
           # override the credentials baked into the target repo's remote URL below.
@@ -423,7 +423,7 @@ jobs:
 
       - name: Upload result
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: result-update-${{ steps.record.outputs.safe-name || matrix.project }}
           path: result-update-*.json
@@ -437,7 +437,7 @@ jobs:
     steps:
       - name: Download results
         continue-on-error: true
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: result-*
           merge-multiple: true

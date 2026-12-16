@@ -37,7 +37,7 @@ jobs:
       has_work: ${{ steps.plan.outputs.has_work }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Work out which projects are ready to be marked ready
         id: plan
@@ -57,7 +57,7 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Dispatch project-ready and wait
         uses: ./.github/actions/dispatch-and-wait
