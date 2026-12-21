@@ -50,7 +50,7 @@ jobs:
         env:
           RO_PASSWORD: ${{ secrets.ARTIFACTORY_PASSWORD }}
           RO_USERNAME: ${{ secrets.ARTIFACTORY_USERNAME }}
-        uses: spring-cloud/spring-cloud-github-actions/.github/actions/set-commercial-creds-env-vars@main
+        uses: spring-cloud/spring-cloud-github-actions/.github/actions/set-commercial-creds-env-vars@7b38a91ab35707dda5cbc36d2897f07b8784c6f9 # v1.1.7
       # Opt-in workaround for Testcontainers < 1.21.4 on Docker 29, see the pin_docker_api_version input.
       - name: Pin docker-java API version for Docker 29
         if: ${{ inputs.pin_docker_api_version }}

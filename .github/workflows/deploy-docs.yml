@@ -117,7 +117,7 @@ jobs:
     steps:
       - name: Check if commercial repository
         id: is-commercial
-        uses: spring-cloud/spring-cloud-github-actions/.github/actions/is-commercial-repo@main
+        uses: spring-cloud/spring-cloud-github-actions/.github/actions/is-commercial-repo@7b38a91ab35707dda5cbc36d2897f07b8784c6f9 # v1.1.7
 
   deploy-docs:
     needs: setup
